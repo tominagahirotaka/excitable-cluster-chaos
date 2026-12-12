@@ -1,5 +1,15 @@
 # Data and scripts for "Chaotic Cluster Dynamics and Transverse Stability in Globally Coupled Excitable Elements with Repulsive Interactions"
 
+**Consolidated manuscript data (v1.1.0):** [Zenodo](https://doi.org/10.5281/zenodo.25138585).
+The record includes the original `paper2-data-v1.0.0.zip` inputs and the additional results in
+`excitable-cluster-chaos-data-v1.1.0-additions.zip`. Extract the original archive alongside the code, then
+extract the additions into a separate directory to inspect its `reference_outputs/paper123/` files.
+
+**Version 1.1.0 (2026-12, prepared for the consolidated manuscript "Cluster states of globally coupled excitable elements
+with repulsive interactions: Multistability, chaotic cluster motion, and noise-sustained switching").** Adds
+`scripts/paper123_s14_period2_check.py` (supplementary Table S14 of that manuscript); see `CHANGES.md`. Version 1.0.0
+(DOI 10.5281/zenodo.24296955) remains available unchanged.
+
 Author: Hirotaka Tominaga. The scripts and C source are released under the MIT License.
 
 The numerical outputs are distributed separately in the associated Zenodo data archive. To reproduce Stage A, extract the archive so that its `analysis/` directory sits alongside `scripts/` and `src/` in this repository. The associated data archive is version 1.0.0, DOI: https://doi.org/10.5281/zenodo.24296955 (the DOI resolves after publication).
