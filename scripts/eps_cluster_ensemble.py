@@ -15,13 +15,12 @@ equal counts at thresholds 1e-3..1e-8, and a constant count over the last 5 chec
   python3 scripts/eps_cluster_ensemble.py [--seeds 2001:2201] [--h 0.005] [--steps 8000000] [--tag main]
   python3 scripts/eps_cluster_ensemble.py --grid-eps 0.15,0.2 --grid-K -1,-3 --seeds 3001:3051 --tag grid
 
-Distributed runs: --hosts host:slots,... (default local:4; 'local' is this machine; other entries are hosts reachable
-by ssh). Initial conditions are generated and outputs parsed here; each host runs scripts/sim_worker.py (stdlib only)
-and the simulator compiled on that host with the same gcc flags. Remote files live in ~/ensemble_remote/. Each remote
-worker runs in a systemd scope with MemoryMax (--remote-mem). Every row records its host. In the original computation
-the runs were distributed over three Linux machines with gcc 13.3.0, which gave bitwise-identical final states for a
-2e6-step test run.
-(Public version: the default host list and the remote directory name were changed from the author's settings.)
+Distributed runs: --hosts host:slots,... (default local:4; 'local' is this
+machine, which by the author's rule of 2026-10-21 is not used for heavy runs). Initial conditions are
+generated and outputs parsed here; each host runs scripts/sim_worker.py (stdlib only) and the simulator compiled
+on that host with the same gcc flags. Remote files live in ~/ExcitableOscillation_remote/. Each remote worker runs in
+a systemd scope with MemoryMax (--remote-mem). Every row records its host. gcc 13.3.0 on all three hosts gave
+bitwise-identical final states for a 2e6-step test run (2026-10-21).
 """
 from pathlib import Path
 import argparse
@@ -35,9 +34,14 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "analysis/eps_cluster_ensemble"
+VIA_SLOTRUN = False
+CHECKPOINT_EVERY = None  # steps between checkpoint lines (default steps // 20)
 BETA, GAMMA, N = 0.7, 0.5, 100
+SRC = "fhn_replay.c"  # --pwl (2026-11-20): src/fhn_replay_pwl.c, piecewise-linear interpolation of x - x^3/3
+PWL_SET = 1  # --pwl-set: knot set of the piecewise-linear simulator (see src/fhn_replay_pwl.c)
+NOISE_SD = 0.0  # --noise-sd (2026-11-20): src/fhn_replay_noise.c, Gaussian noise every 2000 steps
 EPS_LIST = [0.15, 0.20, 0.25, 0.30, 0.35, 0.40]
-REMOTE = "~/ensemble_remote"
+REMOTE = "~/ExcitableOscillation_remote"
 
 
 def conditions():
@@ -48,11 +52,21 @@ def conditions():
 
 def exe_name(eps, n=None):
     n = N if n is None else n
-    return f"fhn_e{eps:.3f}" if n == 100 else f"fhn_N{n}_e{eps:.3f}"
+    name = f"fhn_e{eps:.3f}" if n == 100 else f"fhn_N{n}_e{eps:.3f}"
+    if (BETA, GAMMA) != (0.7, 0.5):  # --beta/--gamma (2026-11-03); default names unchanged
+        name += f"_b{BETA:.3f}_g{GAMMA:.3f}"
+    if SRC == "fhn_replay_pwl.c":
+        name += "_pwl" if PWL_SET == 1 else f"_pwl{PWL_SET}"
+    if SRC == "fhn_replay_noise.c":
+        name += f"_nz{NOISE_SD:.0e}"
+    return name
 
 
 def gcc_cmd(eps, src, exe, n=None):
-    return ["gcc", "-O3", "-std=c11", f"-DN={N if n is None else n}", f"-DEPS={eps!r}", f"-DBETA={BETA}", f"-DGAMMA={GAMMA}", src, "-lm",
+    pwl = [f"-DPWL_SET={PWL_SET}"] if SRC == "fhn_replay_pwl.c" else []
+    if SRC == "fhn_replay_noise.c":
+        pwl = [f"-DNOISE_SD={NOISE_SD!r}"]
+    return ["gcc", "-O3", "-std=c11", f"-DN={N if n is None else n}", f"-DEPS={eps!r}", f"-DBETA={BETA}", f"-DGAMMA={GAMMA}"] + pwl + [src, "-lm",
             "-o", exe]
 
 
@@ -64,13 +78,13 @@ def setup_host(host, eps_values, n_values=None):
         (OUT / "bin").mkdir(parents=True, exist_ok=True)
         for e in eps_values:
             for n in n_values:
-                subprocess.run(gcc_cmd(e, str(ROOT / "src/fhn_replay.c"), str(OUT / "bin" / exe_name(e, n)), n),
+                subprocess.run(gcc_cmd(e, str(ROOT / "src" / SRC), str(OUT / "bin" / exe_name(e, n)), n),
                                check=True)
         return subprocess.run(["gcc", "--version"], capture_output=True, text=True).stdout.splitlines()[0]
     subprocess.run(["ssh", "-o", "BatchMode=yes", host, f"mkdir -p {REMOTE}/src {REMOTE}/bin"], check=True)
-    subprocess.run(["scp", "-q", str(ROOT / "src/fhn_replay.c"), str(ROOT / "scripts/sim_worker.py"),
+    subprocess.run(["scp", "-q", str(ROOT / "src" / SRC), str(ROOT / "scripts/sim_worker.py"),
                     f"{host}:{REMOTE[2:]}/src/"], check=True)
-    build = " && ".join(shlex.join(gcc_cmd(e, "src/fhn_replay.c", "bin/" + exe_name(e, n), n))
+    build = " && ".join(shlex.join(gcc_cmd(e, "src/" + SRC, "bin/" + exe_name(e, n), n))
                         for e in eps_values for n in n_values)
     subprocess.run(["ssh", host, f"cd {REMOTE} && {build}"], check=True)
     return subprocess.run(["ssh", host, "gcc --version"], capture_output=True, text=True).stdout.splitlines()[0]
@@ -91,9 +105,9 @@ def parse(task, stdout, host):
     sizes = [int(v) for v in next(l for l in out if l.startswith("component_sizes_descending,")).split(",")[2:]]
     cent = next(l for l in out if l.startswith("component_centroids,")).split(",")[3:]
     centroids = [[float(cent[3 * i]), float(cent[3 * i + 1]), int(cent[3 * i + 2])] for i in range(len(cent) // 3)]
-    row = dict(family=family, N=N, eps=eps, K=K, seed=seed, h=h, steps=steps, clusters=count, sizes=sizes,
+    row = dict(family=family, N=N, eps=eps, beta=BETA, gamma=GAMMA, model=("cubic" if SRC == "fhn_replay.c" else f"cubic_noise{NOISE_SD:.0e}" if SRC == "fhn_replay_noise.c" else ("pwl" if PWL_SET == 1 else f"pwl{PWL_SET}")), K=K, seed=seed, h=h, steps=steps, clusters=count, sizes=sizes,
                centroids=centroids, thresholds_agree=len({int(f[5]) for f in finals}) == 1,
-               tail_constant=len(set(checkpoints[-5:])) == 1, checkpoint_tail=checkpoints[-5:], host=host)
+               tail_constant=len(set(checkpoints[-5:])) == 1, checkpoint_tail=checkpoints[-5:], checkpoints=checkpoints, host=host)
     state = [l.split(",") for l in out if l.startswith(f"state,{steps},")]
     if state:  # --save-final: the full final state (x_i, y_i), i = 0..N-1
         z = [0.0] * (2 * N)
@@ -113,10 +127,13 @@ def serve(host, slots, todo, done, mem, save_final=False, init=None, extra_args=
     worker = ["python3", "-u"]
     if host == "local":
         cmd = worker + [str(ROOT / "scripts/sim_worker.py"), "--bin-dir", str(OUT / "bin"), "-j", str(slots)]
+        if VIA_SLOTRUN:
+            cmd = [str(Path.home() / "bin/slotrun"), "--slots", str(slots), "--mem", mem, "--"] + cmd
     else:
+        launcher = (f"~/bin/slotrun --slots {slots} --mem {mem} -- " if VIA_SLOTRUN else
+                    f"systemd-run --user --scope --quiet -p MemoryMax={mem} -p MemorySwapMax=0 ")
         cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", host,
-               f"systemd-run --user --scope --quiet -p MemoryMax={mem} -p MemorySwapMax=0 "
-               f"python3 -u {REMOTE}/src/sim_worker.py --bin-dir {REMOTE}/bin -j {slots}"]
+               f"{launcher}python3 -u {REMOTE}/src/sim_worker.py --bin-dir {REMOTE}/bin -j {slots}"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     pending = {}
 
@@ -127,7 +144,7 @@ def serve(host, slots, todo, done, mem, save_final=False, init=None, extra_args=
             return False
         pending[idx] = task
         p.stdin.write(json.dumps(dict(id=idx, exe=exe_name(task[1], task[6] if len(task) > 6 else None), stdin=init(task) if init else initial_text(task[3]),
-                                      args=[repr(task[2]), repr(task[4]), str(task[5]), str(task[5] // 20)]
+                                      args=[repr(task[2]), repr(task[4]), str(task[5]), str(CHECKPOINT_EVERY or task[5] // 20)]
                                       + (extra_args if extra_args is not None
                                          else ["0", "0", "0", "0", str(task[5])] if save_final else []))) + "\n")
         p.stdin.flush()
@@ -170,9 +187,29 @@ def main():
     ap.add_argument("--grid-K", help="comma-separated K values for the grid mode")
     ap.add_argument("--grid-q", help="comma-separated eps*K values: grid at fixed eps*K, family 'gridq'")
     ap.add_argument("--N", type=int, default=100, help="number of elements (simulator compiled with -DN)")
+    ap.add_argument("--beta", type=float, default=0.7, help="element parameter beta (2026-11-03)")
+    ap.add_argument("--gamma", type=float, default=0.5, help="element parameter gamma (2026-11-03)")
+    ap.add_argument("--pwl", action="store_true",
+                    help="piecewise-linear interpolation of x - x^3/3 (src/fhn_replay_pwl.c, 2026-11-20)")
+    ap.add_argument("--pwl-set", type=int, default=1, help="knot set for --pwl (1-5, src/fhn_replay_pwl.c)")
+    ap.add_argument("--checkpoint-every", type=int, default=None,
+                    help="steps between checkpoint lines (default steps // 20; 2026-12-15)")
+    ap.add_argument("--via-slotrun", action="store_true",
+                    help="start each remote worker as one slotrun job holding its slots (2026-12-14; default: "
+                         "systemd-run scope as before)")
+    ap.add_argument("--noise-sd", type=float, default=0.0,
+                    help="Gaussian noise every 2000 steps (src/fhn_replay_noise.c, 2026-11-20)")
     a = ap.parse_args()
-    global N
-    N = a.N
+    global N, BETA, GAMMA, SRC, PWL_SET, NOISE_SD, VIA_SLOTRUN, CHECKPOINT_EVERY
+    VIA_SLOTRUN = a.via_slotrun
+    CHECKPOINT_EVERY = a.checkpoint_every
+    PWL_SET = a.pwl_set
+    NOISE_SD = a.noise_sd
+    N, BETA, GAMMA = a.N, a.beta, a.gamma
+    if a.pwl:
+        SRC = "fhn_replay_pwl.c"
+    if a.noise_sd > 0:
+        SRC = "fhn_replay_noise.c"
     s0, s1 = map(int, a.seeds.split(":"))
     if a.grid_eps and a.grid_q:
         conds = [("gridq", float(e), float(q) / float(e)) for e in a.grid_eps.split(",") for q in a.grid_q.split(",")]

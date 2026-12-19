@@ -1,5 +1,7 @@
 # Data and scripts for "Chaotic Cluster Dynamics and Transverse Stability in Globally Coupled Excitable Elements with Repulsive Interactions"
 
+**Version 1.2.0 (2026-12).** Adds, for the manuscript "Cluster states of globally coupled excitable elements with repulsive interactions: Multistability, chaotic and quasiperiodic cluster motion, and noise-sustained switching": the QR spectrum of C5b (Table IV), the tracks and rarity tests of the chaotic states (Sec. V, Secs. S4 B-C), the census of the noiseless ensemble at N = 100 with the further chaotic states and the seven-cluster tori (Secs. V, VII A, S6 A, Fig. 11); see `CHANGES.md` and the section "Version 1.2.0" at the end of this file. Table S14 of the earlier versions (period-two check) is Table S16 of the manuscript as submitted in 2026-12.
+
 **Consolidated manuscript data (v1.1.0):** [Zenodo](https://doi.org/10.5281/zenodo.25138585).
 The record includes the original `paper2-data-v1.0.0.zip` inputs and the additional results in
 `excitable-cluster-chaos-data-v1.1.0-additions.zip`. Extract the original archive alongside the code, then
@@ -113,3 +115,15 @@ archive; reproducing the searches over the whole ensembles requires recomputing 
 
 Some values in the author's working notes were computed in runs whose outputs were not stored (for example two
 DOP853 tolerances in the Radau comparison). They are not used in the paper and are not part of this archive.
+
+## Version 1.2.0
+
+```
+python scripts/paper123_c5b_qr.py --rtol 1e-11
+python scripts/paper123_chaos_track.py --case C7 --dir +1   # see the script for all cases
+python scripts/paper123_fig_chaos_track.py
+python scripts/paper123_n100_census.py --first 0 --n 50 --seeds 20 --transient 2000 --length 5000   # one of 153 jobs
+python scripts/paper123_n100_torus.py --index 3326 --tmax 200000 --tag _long
+python scripts/paper123_fig_torus.py   # Fig. 11
+python scripts/paper123_variational_check.py --case census   # separate check of Table S30
+```

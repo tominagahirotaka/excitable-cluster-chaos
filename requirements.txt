@@ -1,3 +1,4 @@
 numpy==2.5.4
 scipy==1.17.1
 matplotlib==3.11.2
+numba==0.68.0   # scripts/paper123_variational_check.py
